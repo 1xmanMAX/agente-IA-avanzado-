@@ -205,6 +205,14 @@ export ANTHROPIC_API_KEY="tu_clave"
 ./iniciar.sh
 ```
 
+**App para Android (APK)** — descarga
+[PixAgent.apk](https://github.com/1xmanMAX/agente-IA-avanzado-/raw/claude/pixpin-advanced-ai-agent-a3qixb/descargas/PixAgent.apk)
+desde el teléfono, ábrelo y acepta «instalar apps de origen desconocido». La app es la interfaz: se conecta
+al servidor de PixAgent de tu PC (botón *Buscar en mi wifi*, o escribe la dirección que sale junto al QR de
+`iniciar.bat --lan`) o al de este mismo teléfono (Termux, ver abajo). Añade cámara, adjuntos, descarga de
+PDF en *Descargas/PixAgent* y aparece en *Compartir* de la galería. Código en `android/`
+(compilar: `cd android && gradle assembleRelease` con el SDK de Android).
+
 **Android (sin PC)** — instala [Termux desde F-Droid](https://f-droid.org/packages/com.termux/) (no el de
 Google Play) y, en Termux, pega esta línea (instala, crea el acceso directo y abre la app; para actualizar se
 vuelve a pegar la misma):
