@@ -1113,3 +1113,36 @@ def test_formulario_por_websocket(settings):
                 break
     res = llm.calls[-1]["content"][0]["content"][0]["text"]
     assert "ESTRUCTURA APROBADA (2 partes): IPERC; Capacitaciones" in res
+
+
+def test_revisor_sin_pymupdf_envia_pdf_por_bloques(settings, monkeypatch):
+    """En Android/Termux no hay pymupdf: los escaneados se envían como PDF pequeños (Claude los lee igual)."""
+    import sys as _sys
+    from pixagent.obras import revisor as R
+    pages = [Image.new("RGB", (600, 800), "white") for _ in range(7)]
+    pdf = settings.ws / "uploads" / "scan.pdf"
+    pages[0].save(pdf, "PDF", save_all=True, append_images=pages[1:])
+    monkeypatch.setitem(_sys.modules, "pymupdf", None)          # simula su ausencia
+    calls = []
+
+    class W:
+        def write(self, system, content, max_tokens):
+            calls.append([b["type"] for b in content])
+            return json.dumps({"periodo": "2026-10"}), {"input": 1, "output": 1}
+    datos = R.extraer([pdf], W())
+    assert datos["_paginas"] == 7 and len(calls) == 2 and calls[0][0] == "document" and "image" not in calls[0]
+    from pypdf import PdfReader
+    assert len(PdfReader(str(settings.ws / "uploads" / ".scan_rev" / "p1-5.pdf")).pages) == 5
+
+
+def test_anexos_sin_pymupdf(settings, monkeypatch):
+    import sys as _sys
+    from pypdf import PdfReader
+    from pixagent.reports.engine import _append_anexos
+    base = settings.ws / "b.pdf"
+    Image.new("RGB", (600, 800), "white").save(base, "PDF")
+    Image.new("RGB", (600, 800), "white").save(settings.ws / "uploads" / "a.pdf", "PDF")
+    monkeypatch.setitem(_sys.modules, "pymupdf", None)
+    w = []
+    _append_anexos(settings, base, [{"path": "uploads/a.pdf"}, {"path": "uploads/foto1.jpg"}], w)
+    assert not w and len(PdfReader(str(base)).pages) == 3

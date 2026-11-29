@@ -87,10 +87,13 @@ def paginas(path: Path, rango: tuple[int, int] | None = None) -> list[dict]:
         try:
             import pymupdf as fitz
         except ImportError:
+            # sin pymupdf (Android/Termux): cada bloque de páginas se envía como un PDF pequeño, que Claude
+            # lee también si es escaneado
             from pypdf import PdfReader
             r = PdfReader(str(path))
-            return [{"n": i + 1, "text": (pg.extract_text() or ""), "image": None}
-                    for i, pg in enumerate(r.pages[:MAX_PAGES])]
+            a, b = rango or (1, len(r.pages))
+            return [{"n": i + 1, "text": (r.pages[i].extract_text() or "")[:6000], "image": None, "pdf": i}
+                    for i in range(max(0, a - 1), min(len(r.pages), b, MAX_PAGES))]
         doc = fitz.open(path)
         a, b = rango or (1, doc.page_count)
         out = []
@@ -182,6 +185,20 @@ def extraer(paths: list[Path], writer, emit=lambda e: None, rango=None, extra: s
             emit({"type": "status", "text": f"Leyendo {path.name}: páginas {bloque[0]['n']}–{bloque[-1]['n']} "
                                             f"({bi}/{len(bloques)})"})
             content = []
+            sub = [pg["pdf"] for pg in bloque if pg.get("pdf") is not None]
+            if sub:
+                from pypdf import PdfReader, PdfWriter
+                from ..tools.base import document_block
+                w, r = PdfWriter(), PdfReader(str(path))
+                for i in sub:
+                    w.add_page(r.pages[i])
+                tmp = path.parent / f".{path.stem}_rev"
+                tmp.mkdir(exist_ok=True)
+                chunk = tmp / f"p{sub[0] + 1}-{sub[-1] + 1}.pdf"
+                with chunk.open("wb") as fh:
+                    w.write(fh)
+                content.append(document_block(chunk))
+                content.append({"type": "text", "text": f"(El PDF adjunto son las páginas {sub[0] + 1} a {sub[-1] + 1} del documento.)"})
             for pg in bloque:
                 content.append({"type": "text", "text": f"--- Página {pg['n']} ---"
                                 + (f"\nTexto de la página:\n{pg['text']}" if pg["text"] else "")})

@@ -633,6 +633,33 @@ def _checklist_md(p: ReportProject, sec: dict) -> str:
     return (f"| N.º | Pregunta | {'/'.join(opts)} | Comentarios |\n|---|---|---|---|\n" + "\n".join(rows))
 
 
+def _append_anexos_pypdf(settings, pdf: Path, anexos: list[dict], warnings: list[str]) -> None:
+    import io
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    w.append(PdfReader(str(pdf)))
+    for a in anexos:
+        f = (settings.ws / a["path"]).resolve()
+        if not f.exists():
+            warnings.append(f"Anexo no encontrado: {a['path']}")
+            continue
+        try:
+            if f.suffix.lower() == ".pdf":
+                w.append(PdfReader(str(f)))
+            else:
+                buf = io.BytesIO()
+                Image.open(f).convert("RGB").save(buf, "PDF", resolution=150)
+                buf.seek(0)
+                w.append(PdfReader(buf))
+        except Exception as e:  # noqa: BLE001
+            warnings.append(f"Anexo {a['path']}: {e}")
+    tmp = pdf.with_suffix(".tmp.pdf")
+    with tmp.open("wb") as fh:
+        w.write(fh)
+    tmp.replace(pdf)
+
+
 def _append_anexos(settings, pdf: Path, anexos: list[dict], warnings: list[str]) -> None:
     """Añade al final del PDF los entregables en PDF o imagen (escaneados), en el orden de los cuadros."""
     if not anexos:
@@ -640,7 +667,7 @@ def _append_anexos(settings, pdf: Path, anexos: list[dict], warnings: list[str])
     try:
         import pymupdf as fitz
     except ImportError:
-        warnings.append("Para unir anexos al PDF instala pymupdf; se listan pero no se adjuntan.")
+        _append_anexos_pypdf(settings, pdf, anexos, warnings)   # Android/Termux: sin pymupdf
         return
     doc = fitz.open(pdf)
     for a in anexos:

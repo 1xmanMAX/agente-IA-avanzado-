@@ -205,12 +205,16 @@ export ANTHROPIC_API_KEY="tu_clave"
 ./iniciar.sh
 ```
 
-**Android (Termux)**
+**Android (sin PC)** — instala [Termux desde F-Droid](https://f-droid.org/packages/com.termux/) (no el de
+Google Play) y, en Termux, pega esta línea (instala, crea el acceso directo y abre la app; para actualizar se
+vuelve a pegar la misma):
 
 ```bash
-export ANTHROPIC_API_KEY="tu_clave"
-./iniciar_termux.sh
+curl -fsSL https://raw.githubusercontent.com/1xmanMAX/agente-IA-avanzado-/claude/pixpin-advanced-ai-agent-a3qixb/instalar_android.sh | bash
 ```
+
+Luego, para abrirla: `pixagent-app` en Termux o el widget *Termux:Widget → PixAgent*. En Chrome,
+menú → *Instalar app* para tener su icono y enviarle fotos desde *Compartir*.
 
 Después, en el PC con PixPin:
 
