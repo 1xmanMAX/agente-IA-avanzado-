@@ -22,7 +22,9 @@
   const PLACEHOLDER_ANSWER = "Responde al agente…";
   // Ejemplos que rotan en la bienvenida (solo texto: la conversación manda)
   const EXAMPLES = [
-    "«Quiero el informe mensual de octubre» (te digo qué necesito y lo armamos paso a paso)",
+    "«Necesito un cronograma para la obra de pistas»",
+    "«Tengo que hacer el informe del mes de octubre»",
+    "«Me piden una ampliación de plazo por las lluvias»",
     "«Revisa este informe escaneado y dime qué está mal»",
     "«Ubica estas 14 fotos en el plano de planta baja y genera el PDF»",
     "«Haz un informe de visita de obra con las fotos y mis notas»",
@@ -33,7 +35,7 @@
   ];
   const TOOL_LABELS = {
     compose_plan: "Componer plano", render_diagram: "Diagrama", create_pdf: "Informe PDF", create_miniapp: "Mini app",
-    html_to_pdf: "HTML a PDF", image_tools: "Imagen", view_image: "Ver imagen", todo_write: "Plan", run_python: "Python", guia: "Paso a paso", obra: "Obra", revisar_informe: "Revisión",
+    html_to_pdf: "HTML a PDF", image_tools: "Imagen", view_image: "Ver imagen", todo_write: "Plan", run_python: "Python", guia: "Paso a paso", proponer_estructura: "Estructura", pedir_datos: "Datos", obra: "Obra", revisar_informe: "Revisión",
     run_shell: "Terminal", read_file: "Leer archivo", write_file: "Escribir archivo", edit_file: "Editar archivo",
     list_files: "Listar archivos", search_files: "Buscar", pdf_tools: "PDF", photo_panel: "Panel fotográfico",
     pixpin: "PixPin", preview_page: "Vista previa", delegate: "Subagente", load_skill: "Habilidad", remember: "Recordar", local_ai: "IA local",
@@ -157,7 +159,7 @@
     // Recuperación «solo preguntas»: el historial ya está pintado desde el archivo; del reenvío solo interesa lo pendiente
     if (state.replay === "questions" && ev.type !== "question" && ev.type !== "done") return;
     // ask_user se muestra como tarjeta de pregunta, no como herramienta
-    if ((ev.type === "tool_start" || ev.type === "tool_end" || ev.type === "tool_preparing") && ev.name === "ask_user") return;
+    if ((ev.type === "tool_start" || ev.type === "tool_end" || ev.type === "tool_preparing") && CARD_TOOLS.has(ev.name)) return;
     switch (ev.type) {
       case "session":
         if (!state.session && ev.client === clientId) { state.session = ev.session; rememberSession(); loadSessions(); }
@@ -234,9 +236,198 @@
   }
   function clearWelcome() { const w = $("#messages .welcome"); if (w) w.remove(); }
 
+  // ---------------------------------------------------------------- tarjetas interactivas (estructura y datos)
+  // El agente propone; la persona ajusta con las manos (mover, quitar, renombrar, añadir) o llena un formulario
+  // corto, y lo devuelve. La respuesta viaja como JSON por el mismo canal que las preguntas.
+  const CARD_TOOLS = new Set(["ask_user", "proponer_estructura", "pedir_datos"]); // se ven como tarjeta, no como herramienta
+  const TIPO_LABEL = { texto: "Texto", datos: "Datos", tabla: "Cuadro", cronograma: "Cronograma", fotos: "Fotos",
+    preguntas: "Preguntas", firma: "Firma", "texto fijo": "Texto fijo", "fotos por zona": "Fotos" };
+  function addFormCard(ev, live) {
+    if ($('#messages .ask[data-qid="' + ev.id + '"]')) return;
+    clearWelcome();
+    const f = ev.form || {};
+    const d = document.createElement("div");
+    d.className = "msg ask formcard fc-" + (f.kind || "datos"); d.dataset.qid = ev.id;
+    d.innerHTML = `<div class="ask-head"><span class="ask-icon">${ico(f.kind === "estructura" ? "list" : "sliders")}</span>
+      <div class="ask-q">${f.titulo ? `<span class="fc-kicker">${esc(f.titulo)}</span>` : ""}${md(ev.question || "")}</div></div>
+      <div class="fc-body"></div><div class="ask-foot fc-foot"></div>`;
+    $("#messages").appendChild(d); trimDom();
+    d._form = f;
+    if (f.kind === "estructura") buildEstructura(d, f); else buildDatos(d, f);
+    if (state.question && state.question.id !== ev.id) resolveQuestion(state.question.id, null);
+    state.question = { id: ev.id, el: d, multi: false, form: true };
+    setWaiting(true);
+    $("#messages").scrollTop = $("#messages").scrollHeight;
+    if (live && isTouch) buzz([25, 40, 25]);
+    return d;
+  }
+  function sendForm(d, payload) {
+    const q = state.question; if (!q || q.el !== d) return;
+    if (!send({ type: "answer", id: q.id, session: state.session, text: JSON.stringify(payload) })) {
+      toast("Sin conexión; reintentando…", 3000, "warn"); connect(); return; }
+    resolveQuestion(q.id, JSON.stringify(payload));
+  }
+
+  // ---- estructura editable
+  function partItem(p) {
+    const li = document.createElement("li");
+    li.className = "fc-item" + (p.obligatorio ? " req" : "");
+    li._p = Object.assign({}, p);
+    li.innerHTML = `<button type="button" class="fc-grip" aria-label="Arrastrar para mover" title="Arrastrar para mover">${ico("grip")}</button>
+      <span class="fc-num tabular"></span>
+      <div class="fc-main"><input class="fc-title" value="${esc(p.titulo)}" aria-label="Nombre de la parte" maxlength="140">
+        <div class="fc-meta"><span class="fc-tipo">${esc(TIPO_LABEL[p.tipo] || p.tipo || "Texto")}</span>${p.obligatorio ? `<span class="fc-req">${ico("shield", "icon-sm")}La exige la norma</span>` : ""}${p.descripcion ? `<span class="fc-desc">${esc(p.descripcion)}</span>` : ""}</div></div>
+      <div class="fc-act"><button type="button" class="fc-btn fc-up" aria-label="Subir">${ico("chevron", "rot180")}</button><button type="button" class="fc-btn fc-down" aria-label="Bajar">${ico("chevron")}</button><button type="button" class="fc-btn fc-del" aria-label="Quitar">${ico("trash")}</button></div>`;
+    return li;
+  }
+  function renumber(list) { $$in(".fc-item", list).forEach((li, i) => { li.querySelector(".fc-num").textContent = i + 1; }); }
+  function buildEstructura(d, f) {
+    const body = d.querySelector(".fc-body");
+    body.innerHTML = `<ol class="fc-list"></ol>
+      <div class="fc-add"><input class="fc-add-title" placeholder="Añadir una parte…" maxlength="140" aria-label="Nueva parte">
+        <select class="fc-add-tipo" aria-label="Tipo">${(f.tipos || ["texto", "tabla", "cronograma", "fotos", "datos"]).map((t) => `<option value="${esc(t)}">${esc(TIPO_LABEL[t] || t)}</option>`).join("")}</select>
+        <button type="button" class="btn fc-add-btn">${ico("plus")}Añadir</button></div>
+      ${(f.sugerencias || []).length ? `<div class="fc-sug"><span class="faint small">Podrías añadir:</span>${f.sugerencias.map((s, i) => `<button type="button" class="chip fc-chip" data-i="${i}">${ico("plus", "icon-sm")}${esc(s.titulo)}</button>`).join("")}</div>` : ""}
+      <textarea class="fc-com" rows="1" placeholder="¿Algo más que deba saber? (opcional)" aria-label="Comentario"></textarea>`;
+    const list = body.querySelector(".fc-list");
+    (f.partes || []).forEach((p) => list.appendChild(partItem(p)));
+    renumber(list);
+    d.querySelector(".fc-foot").innerHTML = `<button type="button" class="btn btn-primary fc-ok">${ico("check")}Así está bien</button>
+      <button type="button" class="btn fc-other">${ico("refresh")}Proponme otra</button><span class="ask-hint">Arrastra para ordenar · toca el nombre para cambiarlo</span>`;
+    const add = (p) => { const li = partItem(p); list.appendChild(li); renumber(list); li.classList.add("fc-new"); setTimeout(() => li.classList.remove("fc-new"), 700); return li; };
+    body.querySelector(".fc-add-btn").onclick = () => {
+      const inp = body.querySelector(".fc-add-title"), t = inp.value.trim(); if (!t) { inp.focus(); return; }
+      add({ id: "", titulo: t, descripcion: "", tipo: body.querySelector(".fc-add-tipo").value }); inp.value = ""; inp.focus(); };
+    body.querySelector(".fc-add-title").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".fc-add-btn").click(); } });
+    $$in(".fc-chip", body).forEach((b) => { b.onclick = () => { const s = f.sugerencias[+b.dataset.i]; add(Object.assign({ id: "", tipo: "texto" }, s)); b.remove(); }; });
+    list.addEventListener("click", (e) => {
+      const li = e.target.closest(".fc-item"); if (!li || d.classList.contains("done")) return;
+      if (e.target.closest(".fc-up") && li.previousElementSibling) { list.insertBefore(li, li.previousElementSibling); renumber(list); }
+      else if (e.target.closest(".fc-down") && li.nextElementSibling) { list.insertBefore(li.nextElementSibling, li); renumber(list); }
+      else if (e.target.closest(".fc-del")) {
+        if (li.classList.contains("req") && !li._armed) { li._armed = true; toast("Esa parte la exige la norma. Toca otra vez para quitarla igual.", 3500, "warn"); setTimeout(() => { li._armed = false; }, 3500); return; }
+        li.classList.add("fc-gone"); setTimeout(() => { li.remove(); renumber(list); }, 160);
+      }
+    });
+    list.addEventListener("keydown", (e) => { // Alt + ↑/↓ mueve la parte con el teclado
+      const li = e.target.closest(".fc-item"); if (!li || !e.altKey) return;
+      if (e.key === "ArrowUp" && li.previousElementSibling) { e.preventDefault(); list.insertBefore(li, li.previousElementSibling); }
+      else if (e.key === "ArrowDown" && li.nextElementSibling) { e.preventDefault(); list.insertBefore(li.nextElementSibling, li); }
+      renumber(list); e.target.focus();
+    });
+    // arrastrar: un solo camino para ratón, trackpad, lápiz y dedo (pointer events)
+    list.addEventListener("pointerdown", (e) => {
+      const grip = e.target.closest(".fc-grip"); if (!grip || d.classList.contains("done")) return;
+      // se escucha en el documento: mover el nodo en el DOM soltaría una captura del puntero
+      const li = grip.closest(".fc-item"), pid = e.pointerId; e.preventDefault();
+      li.classList.add("dragging"); if (isTouch) buzz(12);
+      const move = (ev) => {
+        if (ev.pointerId !== pid) return;
+        ev.preventDefault();
+        const items = $$in(".fc-item", list).filter((x) => x !== li);
+        const after = items.find((x) => { const r = x.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; }) || null;
+        if (li.nextElementSibling !== after) { list.insertBefore(li, after); renumber(list); }
+        const box = d.closest("#messages"), r = box && box.getBoundingClientRect(); // desplazar cerca de los bordes
+        if (r && ev.clientY < r.top + 40) box.scrollTop -= 12; else if (r && ev.clientY > r.bottom - 40) box.scrollTop += 12;
+      };
+      const up = (ev) => {
+        if (ev.pointerId !== pid) return;
+        li.classList.remove("dragging"); renumber(list);
+        document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", up);
+      };
+      document.addEventListener("pointermove", move, { passive: false }); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", up);
+    });
+    const collect = () => $$in(".fc-item", list).map((li) => Object.assign({}, li._p, { titulo: li.querySelector(".fc-title").value.trim() })).filter((p) => p.titulo);
+    d.querySelector(".fc-ok").onclick = () => {
+      const partes = collect(); if (!partes.length) { toast("Deja al menos una parte", 2500, "warn"); return; }
+      sendForm(d, { accion: "aprobar", partes, comentario: body.querySelector(".fc-com").value.trim() }); };
+    d.querySelector(".fc-other").onclick = () => {
+      const com = body.querySelector(".fc-com"); if (!com.value.trim()) { com.focus(); com.placeholder = "Dime qué cambiarías y te propongo otra"; com.classList.add("fc-ask"); return; }
+      sendForm(d, { accion: "otra", partes: collect(), comentario: com.value.trim() }); };
+  }
+
+  // ---- formulario de datos
+  function buildDatos(d, f) {
+    const body = d.querySelector(".fc-body");
+    const field = (c, i) => {
+      const id = "fc" + d.dataset.qid + "_" + i, v = c.valor == null ? "" : String(c.valor);
+      const ph = c.ejemplo ? `placeholder="Ej.: ${esc(c.ejemplo)}"` : "";
+      let ctl;
+      if (c.tipo === "texto_largo") ctl = `<textarea id="${id}" rows="3" ${ph}>${esc(v)}</textarea>`;
+      else if (c.tipo === "fecha") ctl = `<input id="${id}" type="date" value="${esc(v)}">`;
+      else if (c.tipo === "numero") ctl = `<input id="${id}" type="text" inputmode="decimal" value="${esc(v)}" ${ph}>`;
+      else if (c.tipo === "si_no" || (c.tipo === "opciones" && (c.opciones || []).length <= 5)) {
+        const ops = c.tipo === "si_no" ? ["Sí", "No"] : c.opciones;
+        ctl = `<div class="fc-seg" role="radiogroup" id="${id}">${ops.map((o) => `<button type="button" role="radio" class="fc-opt${o === v ? " sel" : ""}" aria-checked="${o === v}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+      } else if (c.tipo === "opciones") ctl = `<select id="${id}"><option value="">—</option>${c.opciones.map((o) => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+      else if (c.tipo === "archivo") ctl = `<div class="fc-files" id="${id}"><button type="button" class="btn fc-pick">${ico("clip")}Adjuntar</button><span class="fc-flist faint small"></span><input type="file" multiple hidden accept="image/*,.pdf,.xlsx,.xls,.csv,.docx"></div>`;
+      else ctl = `<input id="${id}" type="text" value="${esc(v)}" ${ph}>`;
+      return `<div class="fc-field${c.tipo === "texto_largo" ? " wide" : ""}" data-key="${esc(c.key)}" data-tipo="${esc(c.tipo)}">
+        <label for="${id}">${esc(c.label)}${c.requerido ? ' <span class="fc-star" title="Necesario">*</span>' : ""}</label>${ctl}${c.ayuda ? `<small class="faint">${esc(c.ayuda)}</small>` : ""}</div>`;
+    };
+    body.innerHTML = `<div class="fc-grid">${(f.campos || []).map(field).join("")}</div>`;
+    d.querySelector(".fc-foot").innerHTML = `<button type="button" class="btn btn-primary fc-ok">${ico("send")}Enviar</button>
+      <button type="button" class="btn fc-later">Lo completo después</button><span class="ask-hint">Deja en blanco lo que no sepas</span>`;
+    body.addEventListener("click", (e) => {
+      const o = e.target.closest(".fc-opt"); if (o && !d.classList.contains("done")) {
+        const seg = o.parentElement, was = o.classList.contains("sel");
+        $$in(".fc-opt", seg).forEach((x) => { x.classList.remove("sel"); x.setAttribute("aria-checked", "false"); });
+        if (!was) { o.classList.add("sel"); o.setAttribute("aria-checked", "true"); }
+      }
+      const pk = e.target.closest(".fc-pick"); if (pk) pk.parentElement.querySelector("input[type=file]").click();
+    });
+    $$in(".fc-files input[type=file]", body).forEach((inp) => inp.addEventListener("change", async () => {
+      const box = inp.parentElement, lbl = box.querySelector(".fc-flist"), fd = new FormData();
+      for (const file of inp.files) fd.append("files", await shrinkImage(file), file.name);
+      lbl.textContent = "Subiendo…";
+      try {
+        const r = await fetch("/api/upload", { method: "POST", body: fd });
+        const j = await r.json(); box._paths = (box._paths || []).concat(j.files || []);
+        lbl.textContent = box._paths.map((p) => p.split("/").pop()).join(", ");
+      } catch (err) { lbl.textContent = ""; toast("Error al subir", 3000, "err"); }
+    }));
+    const collect = () => {
+      const valores = {}, archivos = {};
+      $$in(".fc-field", body).forEach((fe) => {
+        const k = fe.dataset.key, t = fe.dataset.tipo;
+        if (t === "archivo") { const b = fe.querySelector(".fc-files"); if (b._paths && b._paths.length) archivos[k] = b._paths; return; }
+        const sel = fe.querySelector(".fc-opt.sel"), ctl = fe.querySelector("input,textarea,select");
+        const v = fe.querySelector(".fc-seg") ? (sel ? sel.dataset.v : "") : (ctl ? ctl.value.trim() : "");
+        if (v) valores[k] = v;
+      });
+      return { valores, archivos };
+    };
+    d.querySelector(".fc-ok").onclick = () => {
+      const r = collect(), falta = $$in(".fc-field", body).filter((fe) => fe.querySelector(".fc-star") && !(fe.dataset.key in r.valores) && !(fe.dataset.key in r.archivos));
+      if (falta.length && !d._warned) { d._warned = true; falta[0].classList.add("fc-miss"); toast("Falta «" + falta[0].querySelector("label").textContent.replace("*", "").trim() + "». Envía otra vez si no lo sabes aún.", 3500, "warn"); return; }
+      sendForm(d, Object.assign({ accion: "enviar" }, r)); };
+    d.querySelector(".fc-later").onclick = () => sendForm(d, { accion: "luego" });
+    const first = body.querySelector("input:not([type=file]),textarea"); if (first && !isTouch) setTimeout(() => first.focus(), 50);
+  }
+
+  // ---- vista resuelta (también al reabrir una sesión)
+  function resolveFormCard(d, text) {
+    d.classList.add("done");
+    $$in("input,textarea,select,button", d.querySelector(".fc-body")).forEach((x) => { x.disabled = true; });
+    let a = null; try { a = text ? JSON.parse(text) : null; } catch (e) { a = { accion: "texto", texto: text }; }
+    const foot = d.querySelector(".fc-foot");
+    if (!a) { foot.innerHTML = `<div class="ask-answer faint">${ico("x", "icon-sm")}<span>Sin respuesta</span></div>`; return; }
+    if (d._form.kind === "estructura" && a.partes && a.accion === "aprobar") { // mostrar la versión final aprobada
+      const list = d.querySelector(".fc-list"); list.innerHTML = "";
+      a.partes.forEach((p) => list.appendChild(partItem(p))); renumber(list);
+      $$in("input,button", list).forEach((x) => { x.disabled = true; });
+      d.querySelector(".fc-add") && d.querySelector(".fc-add").remove(); d.querySelector(".fc-sug") && d.querySelector(".fc-sug").remove();
+      const com = d.querySelector(".fc-com"); if (com && !com.value) com.remove();
+    }
+    const msg = a.accion === "aprobar" ? `Estructura aprobada · ${a.partes.length} partes` : a.accion === "otra" ? "Pediste otra propuesta" + (a.comentario ? ": " + a.comentario : "")
+      : a.accion === "enviar" ? `Enviado · ${Object.keys(a.valores || {}).length + Object.keys(a.archivos || {}).length} datos` : a.accion === "luego" ? "Lo completas después" : (a.texto || "Respondido");
+    foot.innerHTML = `<div class="ask-answer${a.accion === "texto" ? " custom" : ""}">${ico("check", "icon-sm")}<span>${esc(msg)}</span></div>`;
+  }
+
   // ---------------------------------------------------------------- preguntas del agente (ask_user)
   const REC_RX = /\s*\((recomendad[oa]s?)\)\s*/i;
   function addQuestion(ev, live) {
+    if (ev.form) return addFormCard(ev, live);
     if ($('#messages .ask[data-qid="' + ev.id + '"]')) return;
     clearWelcome();
     const opts = (ev.options || []).slice(0, 4);
@@ -288,6 +479,11 @@
   // Estado resuelto: opciones desactivadas, la elegida marcada, y la respuesta escrita bajo la tarjeta
   function resolveQuestion(id, text) {
     const d = $('#messages .ask[data-qid="' + id + '"]');
+    if (d && d.classList.contains("formcard")) {
+      if (!d.classList.contains("done") || text) resolveFormCard(d, text);
+      if (state.question && state.question.id === id) { state.question = null; setWaiting(false); }
+      return;
+    }
     if (d && !d.classList.contains("done")) {
       d.classList.add("done");
       $$in(".ask-opt", d).forEach((b) => { b.disabled = true; b.tabIndex = -1; });
@@ -686,7 +882,7 @@
     d.transcript.forEach((ev) => {
       if (ev.type === "user") addUser(ev.text, ev.attachments, ev.turn);
       else if (ev.type === "assistant") addMsg("assistant", md(ev.text));
-      else if (ev.type === "tool_end") { if (ev.name === "ask_user") return; addTool({ id: ev.id, name: ev.name, input: {} }); finishTool(ev, false); }
+      else if (ev.type === "tool_end") { if (CARD_TOOLS.has(ev.name)) return; addTool({ id: ev.id, name: ev.name, input: {} }); finishTool(ev, false); }
       else if (ev.type === "error") addError(ev.text);
       else if (ev.type === "status" && ev.text) addMsg("note", esc(ev.text));
       else if (ev.type === "question") {

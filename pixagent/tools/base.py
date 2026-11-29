@@ -41,6 +41,9 @@ class ToolContext:
     # Pregunta al usuario y espera su respuesta (la UI muestra opciones + texto libre). Devuelve el texto
     # de la respuesta o None si no hay interfaz/no respondió.
     ask: Callable[[str, list, bool], str | None] = lambda question, options, multi: None
+    # Tarjeta interactiva en el chat (estructura editable o formulario de datos). Devuelve un dict con la
+    # respuesta ({"accion": ...}) o None si no hay interfaz gráfica.
+    ask_form: Callable[[str, dict], dict | None] = lambda question, form: None
     session_id: str = "default"
     state: dict[str, Any] = field(default_factory=dict)
     agent: Any = None   # agente propietario (no se guarda en la sesión)

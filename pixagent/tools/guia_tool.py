@@ -17,12 +17,13 @@ def _writer(ctx):
 @tool("guia",
       """MODO GUIADO para construir documentos paso a paso con el usuario. Úsalo SIEMPRE que pida un informe o
       documento (informe mensual, pre-liquidación, revisión de un informe, informe con plantilla).
-      Flujo: iniciar(objetivo) → muestra al usuario QUÉ NECESITAS (lista corta) → pide UNA cosa por vez
-      (ask_user con las opciones sugeridas, o que adjunte archivos) → aportar(paso, datos/archivos/texto) tras
-      cada respuesta → cuando estén los datos: redactar (una sección), muéstrala y pregunta → aprobar /
+      Flujo: iniciar(objetivo, titulo) → proponer_estructura (tarjeta editable; el usuario la ajusta y aprueba) →
+      pedir_datos (formularios cortos; se guardan solos en el paso indicado) o aportar(paso, datos/archivos/texto)
+      cuando el usuario da algo en el chat → cuando estén los datos: redactar (una sección), muéstrala y pregunta → aprobar /
       corregir(instrucciones) / editar(markdown) → siguiente sección … → finalizar (PDF + comprobaciones).
       Si el usuario eligió ritmo «rápido»: redactar(todas=true) y luego finalizar.
-      Objetivos: informe_mensual, preliquidacion, revision, informe (otra plantilla) y los formatos de la Directiva
+      Objetivos: libre (CUALQUIER documento a medida: cronograma, memoria, acta, plan, propuesta…; la estructura la
+      propones tú), informe_mensual, preliquidacion, revision, informe (otra plantilla) y los formatos de la Directiva
       017-2023: modificacion (Anexo 10), conformidad (11), revision_et (12), supervision (13), ampliacion_plazo (14),
       reprogramacion (15), mayores_gastos_generales (16), cronograma_actualizado (17), adicional (18),
       mayores_metrados (19), liquidacion_final (20), informe_final (7.4.2). También acepta la frase del usuario.
@@ -42,6 +43,7 @@ def _writer(ctx):
           "action": {"type": "string", "enum": ["iniciar", "estado", "aportar", "omitir", "redactar", "aprobar",
                                                 "corregir", "editar", "finalizar"]},
           "objetivo": {"type": "string"}, "plantilla": {"type": "string"}, "periodo": {"type": "string"},
+          "titulo": {"type": "string"},
           "ritmo": {"type": "string", "enum": ["paso a paso", "rápido"]},
           "paso": {"type": "string"}, "datos": {"type": "object"},
           "archivos": {"type": "array", "items": {"type": "string"}},
@@ -57,9 +59,9 @@ def guia(ctx: ToolContext, action: str, **kw) -> ToolResult:
     files: list[Path] = []
     try:
         if action == "iniciar":
-            g.iniciar(kw.get("objetivo") or "", kw.get("plantilla"), kw.get("periodo"), kw.get("ritmo"))
-            extra = ("Empieza diciéndole al usuario en 3-6 líneas qué vas a necesitar (los pasos de abajo, en palabras "
-                     "simples; lo que ya está, márcalo como listo) y pide la PRIMERA cosa.")
+            g.iniciar(kw.get("objetivo") or "", kw.get("plantilla"), kw.get("periodo"), kw.get("ritmo"), kw.get("titulo"))
+            extra = ("Siguiente: muéstrale la ESTRUCTURA con proponer_estructura (sin 'partes' si hay plantilla; si es a "
+                     "medida, propón tú las partes). Luego pide los datos con pedir_datos, de a pocos.")
         elif action == "aportar":
             if not kw.get("paso"):
                 raise ToolError("Falta 'paso'.")

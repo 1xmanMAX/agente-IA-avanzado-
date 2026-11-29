@@ -101,21 +101,24 @@ Para el **residente de obra** (Perú). Detalle de la norma en [docs/DIRECTIVA_01
   Cada uno con sus preguntas Sí/No/N.A., cuadros y reglas (umbrales, causales, fechas, máx. 50 palabras…).
   La obra lleva el registro de modificaciones y ampliaciones: acumulados y fecha de fin vigente se rellenan solos.
 
-### Modo guiado: dime qué quieres y lo construimos paso a paso
+### Se construye conversando (sin comandos)
 
-Para cualquier informe, el agente trabaja como un asistente de varios pasos, pero conversando:
+Hablas con el agente como con un colega: «necesito un cronograma para la obra de pistas», «tengo que hacer
+el informe del mes», «me piden una ampliación de plazo por las lluvias». No hace falta ningún comando.
 
-1. Le dices lo que quieres («quiero el informe mensual de octubre», «revisa este PDF»).
-2. Te dice **qué necesita** (datos de la obra, categoría, periodo, cuadros del equipo, fotos, cifras,
-   ocurrencias) y lo que ya tiene. Te pregunta el ritmo: **paso a paso** (apruebas cada sección) o rápido.
-3. Te pide **una cosa por vez**. Cada respuesta se comprueba al momento (p. ej. total ejecutado mal sumado
-   o atraso > 20 %) y el panel **Progreso** de la interfaz se actualiza solo.
-4. Redacta **sección por sección**: la apruebas, pides cambios («menciona las lluvias») o la editas tú.
-5. Arma el **PDF final** y hace las comprobaciones. Si lo dejas a medias, al volver sigue donde quedó.
+1. **Te propone la estructura** en una tarjeta del chat: puedes **arrastrar** las partes para ordenarlas
+   (ratón, dedo o Alt + ↑/↓), **renombrarlas** tocando su nombre, **quitarlas**, **añadir** otras o tocar una
+   sugerencia. Respondes «Así está bien» o «Proponme otra» con un comentario. En los formatos de la directiva,
+   las partes que exige la norma vienen marcadas.
+2. **Te pide los datos con formularios cortos** (texto, fecha, número, opciones, sí/no, adjuntos). Lo que
+   dejes en blanco lo vemos después. Cada dato se comprueba al momento (sumas, umbrales, plazos).
+3. **Redacta sección por sección**: la apruebas, pides cambios («menciona las lluvias») o la editas tú.
+4. **Arma el PDF** (con diagrama de barras si hay cronograma) y te dice qué conviene revisar.
 
-Comandos: `/informe-mensual 2026-10`, `/revisar-informe` (con el PDF adjunto), `/preliquidacion`, `/equipo`,
-`/ampliacion-plazo`, `/adicional`, `/mayores-metrados`, `/modificacion`, `/supervision`, `/revision-expediente`,
-`/reprogramacion`, `/mayores-gastos-generales`, `/cronograma-actualizado`, `/conformidad`, `/liquidacion-final`, `/informe-final`.
+El panel **Progreso** muestra en qué punto vas; si lo dejas a medias, al volver sigue donde quedó.
+Sirve para cualquier documento: informes, cronogramas, memorias, actas, planes, propuestas…
+
+Para usuarios avanzados existen atajos (`/plan`, `/ejecutar`, recetas `/nombre`), pero no son necesarios.
 
 ## Integración con PixPin
 
@@ -269,6 +272,7 @@ pixagent/
     reports_tool.py report_builder: informes por plantilla (para el agente)
     obra_tool.py    obra (perfil, categoría, equipo, órdenes, entregas, tablero, plazos) y revisar_informe
     guia_tool.py    guia: modo guiado (qué necesito → aportes → secciones aprobadas → PDF)
+    conversacion.py proponer_estructura (tarjeta editable) y pedir_datos (formulario) en el chat
   obras/            Directiva 017-2023-CG/GMPL: norma.py (datos de la norma), obra.py, revisor.py,
                     plantillas.py (genera los formatos), formatos.py (reglas de cada anexo)
   reports/

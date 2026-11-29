@@ -20,6 +20,8 @@ OBJETIVOS = {
                        "obra": True},
     "revision": {"nombre": "Revisión de un informe por inconsistencias", "plantilla": None, "obra": False},
     "informe": {"nombre": "Informe con una plantilla", "plantilla": None, "obra": False},
+    # cualquier otro documento (cronograma, memoria, acta, plan, propuesta…): la estructura se acuerda conversando
+    "libre": {"nombre": "Documento a medida", "plantilla": None, "obra": False},
 }
 # Formatos de la directiva (Anexos 10–20 e informe final): pasos generados desde la plantilla
 FORMATOS = {
@@ -121,6 +123,8 @@ class Guia:
 
     def plantilla(self) -> dict | None:
         from .reports.engine import Templates
+        if self.st.get("plantilla_custom"):   # estructura acordada con el usuario
+            return self.st["plantilla_custom"]
         tid = self.st.get("plantilla") or OBJETIVOS.get(self.objetivo or "", {}).get("plantilla")
         if not tid:
             return None
@@ -131,14 +135,16 @@ class Guia:
 
     # ---------------------------------------------------------- inicio
     def iniciar(self, objetivo: str, plantilla: str | None = None, periodo: str | None = None,
-                ritmo: str | None = None) -> None:
+                ritmo: str | None = None, titulo: str | None = None) -> None:
         obj = detectar_objetivo(objetivo) or objetivo
+        if obj not in OBJETIVOS or (obj == "informe" and not plantilla):
+            obj = "libre"      # «quiero un cronograma», «una memoria descriptiva»… se arma a medida
         if obj not in OBJETIVOS:
             raise ValueError(f"Objetivo desconocido: {objetivo}. Opciones: {', '.join(OBJETIVOS)}")
         self.st.clear()
         self.st.update(objetivo=obj, plantilla=plantilla or OBJETIVOS[obj]["plantilla"], periodo=periodo,
                        ritmo=ritmo, fotos=[], archivos=[], datos={}, notas="", omitidos={}, aprobadas=[],
-                       revisado=False)
+                       revisado=False, titulo=titulo or "", campos={}, estructura_ok=False)
         o = self.obra()
         if o:
             self.st["obra"] = o.id
@@ -146,11 +152,30 @@ class Guia:
     # ---------------------------------------------------------- pasos
     def pasos(self) -> list[Paso]:
         obj = self.objetivo
+        if obj == "revision":
+            return self._pasos_revision()
+        return [self._paso_estructura()] + self._pasos_contenido()
+
+    def _paso_estructura(self) -> Paso:
+        def ok(g):
+            n = len(g.st.get("estructura") or [])
+            return bool(g.st.get("estructura_ok")), (f"{n} partes acordadas" if g.st.get("estructura_ok") else
+                                                     "te la propongo y la ajustas (mover, quitar, añadir)")
+        return Paso("estructura", "Estructura del documento", "revisar las partes que propongo: moverlas, quitarlas, "
+                    "renombrarlas o añadir otras", ok, omitible=self.objetivo != "libre")
+
+    def _pasos_contenido(self) -> list[Paso]:
+        obj = self.objetivo
         if obj in ("informe_mensual", "preliquidacion"):
             return self._pasos_obra(obj)
         if obj in FORMATOS:
             return self._pasos_formato()
-        if obj == "revision":
+        if obj == "libre":
+            return self._pasos_libre()
+        return self._pasos_generico()
+
+    def _pasos_revision(self) -> list[Paso]:
+        if True:
             return [
                 Paso("archivos", "Documento a revisar", "el PDF (escaneado o digital), fotos de las páginas o Excel",
                      lambda g: (bool(g.st["archivos"]), ", ".join(Path(a).name for a in g.st["archivos"]) or "falta adjuntarlo")),
@@ -164,7 +189,39 @@ class Guia:
                 Paso("revisar", "Revisión y reporte PDF", "nada: lo hago yo",
                      lambda g: (bool(g.st.get("revisado")), g.st.get("reporte", ""))),
             ]
-        return self._pasos_generico()
+
+    def _pasos_libre(self) -> list[Paso]:
+        """Documento a medida: los datos los define la conversación (pedir_datos registra qué se pidió)."""
+        def datos_ok(g):
+            campos = g.st.get("campos", {})
+            if not campos:
+                return False, "te pediré los datos que necesita cada parte"
+            faltan = [c["label"] for k, c in campos.items() if c.get("requerido") and g.st["datos"].get(k) in (None, "")]
+            return not faltan, "falta: " + ", ".join(faltan) if faltan else f"{len(campos)} datos recibidos"
+
+        def tablas_ok(g):
+            t = g.plantilla() or {"sections": []}
+            tiene = set(g.st.get("tablas", {})) | {a.get("key") for a in g.st.get("anexos", [])}
+            falt = [s_["title"] for s_ in t["sections"] if s_["kind"] in ("table", "gantt") and s_.get("table") not in tiene]
+            return not falt, "completos" if not falt else "pendientes: " + "; ".join(falt)
+
+        def fotos_ok(g):
+            n = len(g.st["fotos"])
+            return n > 0, f"{n} fotos" if n else "ninguna"
+
+        def notas_ok(g):
+            return bool(g.st["notas"].strip()), "con notas" if g.st["notas"] else "sin notas"
+
+        pasos = [Paso("datos", "Datos", "los datos que pida cada parte (te los pido en un formulario corto)", datos_ok)]
+        t = self.plantilla() or {"sections": []}
+        if any(s_["kind"] in ("table", "gantt") for s_ in t["sections"]):
+            pasos.append(Paso("tablas", "Cuadros y cronogramas", "las filas de cada cuadro (Excel/CSV, PDF o dictadas)",
+                              tablas_ok, omitible=True))
+        if any(s_["kind"] in ("photo_grid", "per_group") for s_ in t["sections"]):
+            pasos.append(Paso("fotos", "Fotos", "las fotos que quieras incluir", fotos_ok, omitible=True))
+        pasos.append(Paso("notas", "Lo que quieres contar", "ideas, hallazgos o explicaciones en tus palabras", notas_ok,
+                          omitible=True))
+        return pasos + self._pasos_redaccion()
 
     def _pasos_formato(self) -> list[Paso]:
         """Pasos de un formato de la directiva, deducidos de su plantilla: datos de la obra, firmantes,
@@ -548,6 +605,81 @@ class Guia:
                       anexos=_uniq((pr.data.get("anexos") or []) + self.st.get("anexos", [])))
         return avisos
 
+    # ---------------------------------------------------------- estructura (se acuerda con el usuario)
+    def estructura_propuesta(self) -> list[dict]:
+        """Partes del documento a partir de la plantilla del objetivo (vacía si es a medida)."""
+        if self.st.get("estructura"):
+            return self.st["estructura"]
+        t = self.plantilla()
+        if not t:
+            return []
+        norma = bool(t.get("norma"))
+        out = []
+        for sec in t["sections"]:
+            tipo = TIPO_DE_KIND.get(sec["kind"], "texto")
+            desc = sec.get("instructions") or {"fields_table": "datos en tabla", "table": "cuadro: " + ", ".join(sec.get("columns", [])[:6]),
+                                               "checklist": f"{len(sec.get('items', []))} preguntas Sí/No/N.A.",
+                                               "photo_grid": "panel de fotos", "static": "texto fijo y firmas",
+                                               "gantt": "diagrama de barras"}.get(sec["kind"], "")
+            out.append({"id": sec["id"], "titulo": sec.get("title") or sec["id"], "descripcion": desc[:220], "tipo": tipo,
+                        "obligatorio": norma and sec["kind"] in ("fields_table", "static", "table", "checklist")})
+        return out
+
+    def aplicar_estructura(self, items: list[dict], titulo: str | None = None) -> dict:
+        """Convierte la estructura aprobada (orden, títulos, partes quitadas y nuevas) en la plantilla del documento."""
+        import copy
+        import re as _re
+        from .reports.engine import slug, validate_template
+        base = copy.deepcopy(self.plantilla() or {"name": titulo or self.st.get("titulo") or "Documento", "fields": [],
+                                                  "sections": [], "style": {"theme_color": "#1f4e79", "cover": True, "toc": True}})
+        por_id = {s_["id"]: s_ for s_ in base["sections"]}
+        secs, usados = [], set()
+        for it in items:
+            tit = (it.get("titulo") or "").strip()
+            if not tit:
+                continue
+            sid = it.get("id") if it.get("id") in por_id else None
+            if sid and sid not in usados:
+                sec = por_id[sid]
+                sec["title"] = tit
+                if it.get("descripcion") and sec["kind"] == "ai" and it.get("descripcion") != (sec.get("instructions") or "")[:220]:
+                    sec["instructions"] = (sec.get("instructions", "") + "\nIndicaciones del usuario: " + it["descripcion"]).strip()
+            else:
+                sec = _seccion_nueva({**it, "id": None}, tit)
+                sid, n = sec["id"], 2
+                while sid in usados or sid in por_id:
+                    sid, n = f"{sec['id']}-{n}", n + 1
+                sec["id"] = sid
+                if sec.get("table") and sec["kind"] in ("table", "gantt"):
+                    sec["table"] = sid
+            usados.add(sec["id"])
+            secs.append(sec)
+        # los «depends_on» que apuntan a partes eliminadas se limpian
+        ids = {x["id"] for x in secs}
+        for x in secs:
+            if x.get("depends_on"):
+                x["depends_on"] = [d for d in x["depends_on"] if d == "*" or d in ids]
+        base["sections"] = secs
+        if titulo or self.st.get("titulo"):
+            base["name"] = titulo or self.st["titulo"]
+        base["id"] = base.get("id") or slug(base["name"])
+        validate_template(base)
+        self.st["plantilla_custom"] = base
+        self.st["estructura"] = [{"id": x["id"], "titulo": x["title"], "tipo": TIPO_DE_KIND.get(x["kind"], "texto"),
+                                  "descripcion": (x.get("instructions") or "")[:220]} for x in secs]
+        self.st["estructura_ok"] = True
+        self.st["omitidos"].pop("estructura", None)
+        quitadas = [s_.get("title") for s_ in por_id.values() if s_["id"] not in ids]
+        oblig = [s_.get("title") for s_ in por_id.values() if s_["id"] not in ids and base.get("norma")
+                 and s_["kind"] in ("fields_table", "static", "table", "checklist")]
+        return {"partes": len(secs), "quitadas": quitadas, "obligatorias_quitadas": oblig}
+
+    def registrar_campos(self, campos: list[dict]) -> None:
+        reg = self.st.setdefault("campos", {})
+        for c in campos:
+            if c.get("key"):
+                reg[c["key"]] = {"label": c.get("label") or c["key"], "requerido": bool(c.get("requerido"))}
+
     def _ayuda_paso(self, pid: str) -> str:
         """Detalle técnico del paso actual para el agente: claves exactas de los datos, cuadros y preguntas."""
         t = self.plantilla()
@@ -615,6 +747,11 @@ class Guia:
                        and e["estado"] in ("actual", "pendiente") and not e["omitible"]]
         if bloqueantes:
             raise ValueError("Antes necesito: " + "; ".join(f"{e['titulo']} ({e['necesito']})" for e in bloqueantes))
+        if self.objetivo == "libre":   # los datos que se pidieron conversando son los campos del documento
+            t = dict(t)
+            keys = {f["key"] for f in t.get("fields", [])}
+            t["fields"] = t.get("fields", []) + [{"key": k, "label": c["label"], "type": "text"}
+                                                 for k, c in self.st.get("campos", {}).items() if k not in keys]
         fields, extra, note = dict(self.st["datos"]), {}, ""
         if OBJETIVOS[self.objetivo]["obra"]:
             from .tools.reports_tool import _from_obra
@@ -703,6 +840,38 @@ class Guia:
             avisos.append("Secciones sin aprobar: " + ", ".join(pend))
         self.st["revisado"] = True
         return pdf, avisos
+
+
+TIPO_DE_KIND = {"ai": "texto", "per_group": "fotos por zona", "auto_outline": "texto", "fields_table": "datos",
+                "photo_grid": "fotos", "static": "texto fijo", "table": "tabla", "checklist": "preguntas", "gantt": "cronograma"}
+
+
+def _seccion_nueva(it: dict, titulo: str) -> dict:
+    """Parte añadida por el usuario o propuesta por el agente → sección de plantilla."""
+    from .reports.engine import slug
+    tipo = (it.get("tipo") or "texto").lower()
+    sid = it.get("id") or slug(titulo)
+    desc = it.get("descripcion") or ""
+    if tipo.startswith("tabla") or tipo == "cuadro":
+        cols = it.get("columnas") or []
+        return {"id": sid, "title": titulo, "kind": "table", "table": sid, "columns": cols}
+    if tipo.startswith("crono") or tipo == "gantt":
+        return {"id": sid, "title": titulo, "kind": "gantt", "table": sid,
+                "columns": it.get("columnas") or ["Actividad", "Inicio", "Fin", "Responsable"]}
+    if tipo.startswith("foto"):
+        return {"id": sid, "title": titulo, "kind": "photo_grid", "layout": "2x3"}
+    if tipo.startswith("dato"):
+        sec = {"id": sid, "title": titulo, "kind": "fields_table"}
+        if it.get("campos"):
+            sec["keys"] = it["campos"]
+        return sec
+    if tipo.startswith("pregunta") or tipo == "checklist":
+        return {"id": sid, "title": titulo, "kind": "checklist", "items": it.get("preguntas") or []}
+    if tipo.startswith("firma") or tipo == "texto fijo":
+        return {"id": sid, "title": titulo, "kind": "static", "content": desc}
+    return {"id": sid, "title": titulo, "kind": "ai", "words": int(it.get("palabras") or 350),
+            "instructions": desc or f"Desarrolla «{titulo}» con los datos y notas disponibles.",
+            **({"depends_on": ["*"]} if any(w in titulo.lower() for w in ("resumen", "conclusi")) else {})}
 
 
 def _uniq(anexos: list[dict]) -> list[dict]:

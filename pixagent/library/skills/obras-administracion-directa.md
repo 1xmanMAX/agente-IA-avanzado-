@@ -8,7 +8,8 @@ keywords: ampliacion de plazo, adicional de obra, mayores metrados, mayores gast
 El usuario principal es el RESIDENTE DE OBRA. Herramientas: `obra` (perfil, categoría, equipo,
 órdenes, entregas, tablero, plazos), `revisar_informe` (inconsistencias → PDF rápido) y
 `report_builder` con las plantillas `informe-mensual-residente` (Anexo 2) y `preliquidacion-obra` (7.3.10).
-Todo informe final se entrega en PDF.
+Todo informe final se entrega en PDF. No pidas al usuario que use comandos: conversa, propone la estructura
+con proponer_estructura y pide los datos con pedir_datos (formularios cortos).
 
 ## 1. Perfil de obra (una vez por obra)
 - Si no hay obra activa (`obra` action=ver falla), crea una: pide nombre y los datos que el usuario tenga

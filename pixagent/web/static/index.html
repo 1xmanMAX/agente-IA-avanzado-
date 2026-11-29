@@ -62,6 +62,7 @@
   <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13h5l1.5 2.5h4L15.5 13h5"/><path d="M5.5 5.5h13l2 7.5v6a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-6z"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 9h10a5 5 0 0 1 0 10H9"/><path d="M8 5L4 9l4 4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9-4.3-4.1 5.9-.8z"/></symbol>
@@ -195,7 +196,7 @@
         <div class="welcome-greet">
           <img class="welcome-mark" src="/static/icon-192.png" alt="" width="56" height="56">
           <h1>¿Qué hacemos hoy?</h1>
-          <p class="welcome-sub">Dime qué quieres conseguir. Te diré qué necesito y lo construimos paso a paso; adjunta lo que ya tengas.</p>
+          <p class="welcome-sub">Cuéntame qué quieres lograr, como se lo contarías a un colega. Te propongo cómo armarlo, lo ajustas a tu gusto y lo construimos juntos.</p>
           <p class="welcome-ex faint small" id="welcomeEx" aria-live="off"><span class="welcome-ex-label">Por ejemplo:</span> <span id="welcomeExText"></span></p>
         </div>
         <!-- Primer uso: todavía no hay clave de API -->
@@ -211,7 +212,6 @@
           <p class="keycard-foot xs faint">Las mini apps funcionan sin clave. Abre <button type="button" class="linkish" data-view-apps>Mini apps</button> en el menú.</p>
         </section>
         <p class="welcome-hint faint small no-touch">Arrastra archivos al chat o pega una captura con <span class="kbd">Ctrl</span> <span class="kbd">V</span></p>
-        <p class="welcome-hint welcome-slash faint small">Escribe <span class="kbd">/</span> para ver comandos y tus recetas</p>
       </div>
     </template>
 

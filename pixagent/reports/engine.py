@@ -115,7 +115,7 @@ class Templates:
             f.unlink()
 
 
-KINDS = {"ai", "per_group", "auto_outline", "fields_table", "photo_grid", "static", "table", "checklist"}
+KINDS = {"ai", "per_group", "auto_outline", "fields_table", "photo_grid", "static", "table", "checklist", "gantt"}
 
 
 def validate_template(t: dict) -> None:
@@ -506,6 +506,9 @@ def assemble_markdown(p: ReportProject) -> str:
         elif u.kind == "table":
             sec = next((s for s in p.template["sections"] if s["id"] == u.section_id), {})
             out.append(_table_md(p, sec))
+        elif u.kind == "gantt":
+            sec = next((s for s in p.template["sections"] if s["id"] == u.section_id), {})
+            out.append(_gantt_md(p, sec))
         elif u.kind == "checklist":
             sec = next((s for s in p.template["sections"] if s["id"] == u.section_id), {})
             out.append(_checklist_md(p, sec))
@@ -556,6 +559,61 @@ def _table_md(p: ReportProject, sec: dict) -> str:
                 + "\n" + "\n".join(f"| {i} | {r} |" + " |" * (len(cols) - 2) for i, r in enumerate(sec["rubros"], 1)))
     return (f"_[CUADRO PENDIENTE{': lo entrega ' + resp if resp else ''}]_"
             + ("\n\n| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n|" + " |" * len(cols) if cols else ""))
+
+
+def _gantt_md(p: ReportProject, sec: dict) -> str:
+    """Cronograma: el cuadro de actividades y, debajo, su diagrama de barras (Gantt)."""
+    md = _table_md(p, sec)
+    rows = (p.data.get("tables") or {}).get(sec.get("table") or sec["id"]) or []
+    img = gantt_png(rows, p.dir / f"gantt_{sec['id']}.png")
+    if img is not None:
+        md += f"\n\n![Diagrama de barras: {sec.get('title', '')}]({img.relative_to(p.ws).as_posix()}){{width=100%}}"
+    return md
+
+
+def gantt_png(rows: list[list[str]], out: Path) -> Path | None:
+    """Filas [cabecera, …] con Actividad + (Inicio, Fin) o (Inicio, Duración en días). None si no se puede."""
+    if len(rows) < 2:
+        return None
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.dates as mdates
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+    from datetime import timedelta
+    from ..obras.obra import parse_fecha, parse_num
+    head = [str(h).lower() for h in rows[0]]
+
+    def col(*names):
+        return next((i for i, h in enumerate(head) for n in names if n in h), None)
+    ia, ii, ff, idur = col("activ", "partida", "tarea", "descrip"), col("inicio", "comienzo", "desde"), col("fin", "término", "termino", "hasta"), col("durac", "días", "dias")
+    ia = 0 if ia is None else ia
+    bars = []
+    for r in rows[1:]:
+        ini = parse_fecha(r[ii]) if ii is not None and ii < len(r) else None
+        fin = parse_fecha(r[ff]) if ff is not None and ff < len(r) else None
+        if ini and not fin and idur is not None and idur < len(r) and parse_num(r[idur]):
+            fin = ini + timedelta(days=int(parse_num(r[idur])) - 1)
+        if ini and fin and fin >= ini:
+            bars.append((str(r[ia])[:48], ini, fin))
+    if not bars:
+        return None
+    fig, ax = plt.subplots(figsize=(10, 0.45 * len(bars) + 1.4), dpi=150)
+    for k, (name, a, b) in enumerate(bars):
+        ax.barh(k, (b - a).days + 1, left=mdates.date2num(a), height=0.55, color="#2f6db5")
+    ax.set_yticks(range(len(bars)), [b[0] for b in bars], fontsize=8)
+    ax.invert_yaxis()
+    ax.xaxis_date()
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m/%y"))
+    ax.grid(axis="x", color="#dddddd", linewidth=0.6)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.autofmt_xdate(rotation=0)
+    fig.tight_layout()
+    fig.savefig(out)
+    plt.close(fig)
+    return out
 
 
 def checklist_items(sec: dict) -> list[dict]:

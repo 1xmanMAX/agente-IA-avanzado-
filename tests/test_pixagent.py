@@ -873,8 +873,10 @@ def test_modo_guiado_paso_a_paso(settings, monkeypatch):
     ctx = ToolContext(settings=settings)
     G = REGISTRY["guia"].func
     r = G(ctx, action="iniciar", objetivo="quiero el informe mensual de octubre")
-    assert "Informe mensual del residente" in r.text and "[>] 1. Datos de la obra" in r.text
-    assert "RITMO SIN ELEGIR" in r.text and r.data["todos"][0]["status"] == "in_progress"
+    assert "Informe mensual del residente" in r.text and "[>] 1. Estructura del documento" in r.text
+    r = G(ctx, action="omitir", paso="estructura")
+    assert "[>] 2. Datos de la obra" in r.text
+    assert "RITMO SIN ELEGIR" in r.text and r.data["todos"][1]["status"] == "in_progress"
     import pytest as _pt
     from pixagent.tools import ToolError
     with _pt.raises(ToolError, match="Antes necesito"):
@@ -884,14 +886,14 @@ def test_modo_guiado_paso_a_paso(settings, monkeypatch):
                                                      "distrito": "Yanahuara", "provincia": "Arequipa",
                                                      "departamento": "Arequipa", "costo_et": 7500000,
                                                      "fecha_inicio": "2026-03-01", "plazo_dias": 300})
-    assert "[x] 1. Datos de la obra" in r.text and "[>] 2. Categoría" in r.text and "Pregunta sugerida" in r.text
+    assert "[x] 2. Datos de la obra" in r.text and "[>] 3. Categoría" in r.text and "Pregunta sugerida" in r.text
     r = G(ctx, action="aportar", paso="categoria", texto="No lo sé")
     assert "Aún no se puede determinar" in r.text            # falta la zona: no se supone
     r = G(ctx, action="aportar", paso="categoria", datos={"zona_especial": False})
-    assert "[x] 2. Categoría de la obra: Categoría B" in r.text
+    assert "[x] 3. Categoría de la obra: Categoría B" in r.text
     G(ctx, action="aportar", paso="periodo", texto="2026-10")
     r = G(ctx, action="omitir", paso="equipo")
-    assert "[-] 4. Equipo" in r.text
+    assert "[-] 5. Equipo" in r.text
     G(ctx, action="omitir", paso="cuadros")
     with _pt.raises(ToolError, match="no se puede omitir"):
         G(ctx, action="omitir", paso="cifras")
@@ -915,7 +917,7 @@ def test_modo_guiado_paso_a_paso(settings, monkeypatch):
     G(ctx, action="redactar", todas=True)
     G(ctx, action="aprobar", seccion="todas")
     r = G(ctx, action="finalizar")
-    assert r.files and r.files[0].exists() and "[x] 11. PDF final" in r.text
+    assert r.files and r.files[0].exists() and "[x] 12. PDF final" in r.text
     assert all(t["status"] == "completed" for t in r.data["todos"])
     assert ctx.state["todos"] == r.data["todos"]                         # el panel «Plan» lo muestra
 
@@ -973,7 +975,8 @@ def test_guia_formato_ampliacion_de_plazo(settings, monkeypatch):
     REGISTRY["obra"].func(ctx, action="ampliacion", dias=10, causal="a) desabastecimiento", estado="aprobada", resolucion="RG 1")
     G = REGISTRY["guia"].func
     r = G(ctx, action="iniciar", objetivo="necesito pedir una ampliación de plazo por lluvias")
-    assert "Ampliación de plazo (Anexo 14)" in r.text and "[x] 1. Datos de la obra" in r.text
+    assert "Ampliación de plazo (Anexo 14)" in r.text and "[x] 2. Datos de la obra" in r.text
+    G(ctx, action="omitir", paso="estructura")
     G(ctx, action="aportar", paso="ritmo", texto="rápido")
     r = G(ctx, action="aportar", paso="firmantes", datos={"res_nombre": "Luis Rojas", "res_cip": "123", "sup_nombre": "Ana Paz",
                                                           "sup_cip": "456", "res_designacion": "RA 1", "sup_designacion": "RA 2"})
@@ -983,7 +986,7 @@ def test_guia_formato_ampliacion_de_plazo(settings, monkeypatch):
     r = G(ctx, action="aportar", paso="datos", datos={"causal": "c) fuerza mayor (lluvias, reporte SENAMHI)"})
     assert "Causal no prevista" not in r.text
     G(ctx, action="omitir", paso="datos_extra")
-    assert "[x] 5. Cuadros" in G(ctx, action="estado").text           # IV.A sale del registro de la obra
+    assert "[x] 6. Cuadros" in G(ctx, action="estado").text           # IV.A sale del registro de la obra
     r = G(ctx, action="estado")
     assert "[preguntas n=1]" in r.text
     G(ctx, action="aportar", paso="checklist", datos={"seccion": "preguntas", "respuestas": [
@@ -993,7 +996,7 @@ def test_guia_formato_ampliacion_de_plazo(settings, monkeypatch):
     _I.new("RGB", (800, 1100), "white").save(settings.ws / "uploads" / "asiento.pdf", "PDF")
     G(ctx, action="aportar", paso="sustento", archivos=["uploads/asiento.pdf"])
     r = G(ctx, action="aportar", paso="notas", texto="Lluvias del 10 al 22 de octubre paralizaron el frente 2.")
-    assert "[x] 8. Hechos" in r.text
+    assert "[x] 9. Hechos" in r.text
     G(ctx, action="redactar", todas=True)
     r = G(ctx, action="finalizar")
     from pixagent.guia import Guia
@@ -1016,3 +1019,97 @@ def test_revisar_formato_escaneado(settings, monkeypatch):
     Image.new("RGB", (800, 1100), "white").save(settings.ws / "uploads" / "ad.pdf", "PDF")
     r = REGISTRY["revisar_informe"].func(ctx, paths=["uploads/ad.pdf"], tipo="anexo18-adicional")
     assert "Presupuesto adicional: costo total" in r.text and "máximo 50 palabras" in r.text and "Preguntas sin responder" in r.text
+
+
+# ----------------------------------------------------------------- construir conversando (sin comandos)
+def test_conversacion_estructura_editable_y_formulario(settings, monkeypatch):
+    """«Quiero un cronograma» → estructura propuesta → la persona mueve/quita/añade → formulario de datos →
+    filas del cronograma → PDF con diagrama de barras."""
+    from pixagent.tools import REGISTRY, ToolContext, guia_tool
+    monkeypatch.setattr(guia_tool, "writer_factory", lambda s: FakeWriter())
+    respuestas, vistos = [], []
+
+    def ask_form(q, form):
+        vistos.append(form)
+        return respuestas.pop(0)
+    ctx = ToolContext(settings=settings, ask_form=ask_form)
+    G = REGISTRY["guia"].func
+    r = G(ctx, action="iniciar", objetivo="quiero un cronograma para la obra de pistas", titulo="Cronograma de obra")
+    assert "Documento a medida" in r.text and "[>] 1. Estructura del documento" in r.text
+    partes = [{"titulo": "Datos generales", "tipo": "datos"}, {"titulo": "Cronograma de actividades", "tipo": "cronograma"},
+              {"titulo": "Ruta crítica", "tipo": "texto", "descripcion": "Actividades sin holgura"},
+              {"titulo": "Recursos", "tipo": "tabla", "columnas": ["Recurso", "Cantidad"]}]
+    # 1.ª vez pide otra propuesta; 2.ª: quita «Recursos», sube el cronograma, renombra y añade «Riesgos»
+    respuestas.append({"accion": "otra", "partes": partes, "comentario": "falta hablar de riesgos"})
+    r = REGISTRY["proponer_estructura"].func(ctx, partes=partes, sugerencias=[{"titulo": "Hitos de pago"}])
+    assert "OTRA propuesta" in r.text and "falta hablar de riesgos" in r.text
+    assert vistos[0]["kind"] == "estructura" and vistos[0]["sugerencias"][0]["titulo"] == "Hitos de pago"
+    aprobada = [dict(vistos[0]["partes"][1], titulo="Cronograma valorizado"), vistos[0]["partes"][0], vistos[0]["partes"][2],
+                {"id": "", "titulo": "Riesgos y medidas", "tipo": "texto", "descripcion": "clima y abastecimiento"}]
+    respuestas.append({"accion": "aprobar", "partes": aprobada, "comentario": ""})
+    r = REGISTRY["proponer_estructura"].func(ctx, partes=partes)
+    assert "ESTRUCTURA APROBADA (4 partes)" in r.text and "[x] 1. Estructura del documento" in r.text
+    from pixagent.guia import Guia
+    t = Guia(ctx).plantilla()
+    assert [s_["title"] for s_ in t["sections"]] == ["Cronograma valorizado", "Datos generales", "Ruta crítica", "Riesgos y medidas"]
+    assert t["sections"][0]["kind"] == "gantt" and t["sections"][3]["kind"] == "ai"
+    # formulario de datos: lo que queda en blanco = no lo sabe aún
+    respuestas.append({"accion": "enviar", "valores": {"obra": "Pistas Jr. Lima", "inicio": "2026-12-01"}, "archivos": {}})
+    r = REGISTRY["pedir_datos"].func(ctx, titulo="Datos de la obra", campos=[
+        {"key": "obra", "label": "Nombre de la obra", "requerido": True}, {"key": "inicio", "label": "Fecha de inicio", "tipo": "fecha"},
+        {"key": "plazo", "label": "Plazo (días)", "tipo": "numero"}])
+    assert vistos[-1]["kind"] == "datos" and "Sin responder (no lo sabe aún): Plazo (días)" in r.text
+    assert "[x] 2. Datos" in r.text
+    r = G(ctx, action="aportar", paso="tablas", datos={"tabla": t["sections"][0]["table"], "filas": [
+        ["Actividad", "Inicio", "Fin", "Responsable"], ["Trazo y replanteo", "2026-12-01", "2026-12-05", "Topógrafo"],
+        ["Excavación", "2026-12-06", "2026-12-30", "Capataz"], ["Pavimento", "2027-01-02", "2027-02-15", "Residente"]]})
+    assert "[x] 3. Cuadros y cronogramas" in r.text
+    G(ctx, action="omitir", paso="notas")
+    G(ctx, action="aportar", paso="ritmo", texto="rápido")
+    G(ctx, action="redactar", todas=True)
+    r = G(ctx, action="finalizar")
+    import pymupdf
+    doc = pymupdf.open(r.files[0])
+    assert any(pg.get_images() for pg in doc)                     # el diagrama de barras está en el PDF
+    assert "Excavación" in "".join(pg.get_text() for pg in doc)
+    assert (Guia(ctx).proyecto().dir / f"gantt_{t['sections'][0]['id']}.png").exists()
+
+
+def test_estructura_de_formato_marca_obligatorias(settings):
+    from pixagent.tools import REGISTRY, ToolContext
+    vistos = []
+
+    def ask_form(q, form):
+        vistos.append(form)
+        partes = [p for p in form["partes"] if p["id"] != "firma"]   # quita la firma (la exige la norma)
+        return {"accion": "aprobar", "partes": partes}
+    ctx = ToolContext(settings=settings, ask_form=ask_form)
+    REGISTRY["guia"].func(ctx, action="iniciar", objetivo="ampliacion_plazo")
+    r = REGISTRY["proponer_estructura"].func(ctx)                    # sin partes: las de la plantilla del Anexo 14
+    req = {p["id"] for p in vistos[0]["partes"] if p["obligatorio"]}
+    assert {"i-obra", "preguntas", "firma"} <= req and "sustento" not in req
+    assert "ATENCIÓN: quitó partes que la norma exige: Declaración jurada y firma" in r.text
+    # sin interfaz gráfica: el agente lo pregunta en el chat
+    ctx2 = ToolContext(settings=settings)
+    assert "No hay interfaz" in REGISTRY["pedir_datos"].func(ctx2, campos=[{"key": "a", "label": "A"}]).text
+
+
+def test_formulario_por_websocket(settings):
+    from fastapi.testclient import TestClient
+    from pixagent.web.server import create_app
+    script = [([tu("e1", "proponer_estructura", {"titulo": "Plan de seguridad", "partes": [
+                   {"titulo": "Objetivos"}, {"titulo": "IPERC", "tipo": "tabla"}]})], "tool_use"),
+              ([txt("Listo.")], "end_turn")]
+    llm = FakeLLM(script)
+    app = create_app(settings, llm_factory=lambda s: llm)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "chat", "text": "quiero un plan de seguridad", "client": "x"})
+        q = next(ev for ev in (ws.receive_json() for _ in range(60)) if ev["type"] == "question")
+        assert q["form"]["kind"] == "estructura" and q["form"]["partes"][1]["tipo"] == "tabla"
+        ws.send_json({"type": "answer", "id": q["id"], "text": json.dumps(
+            {"accion": "aprobar", "partes": [q["form"]["partes"][1], {"titulo": "Capacitaciones"}]})})
+        for _ in range(60):
+            if ws.receive_json()["type"] == "done":
+                break
+    res = llm.calls[-1]["content"][0]["content"][0]["text"]
+    assert "ESTRUCTURA APROBADA (2 partes): IPERC; Capacitaciones" in res

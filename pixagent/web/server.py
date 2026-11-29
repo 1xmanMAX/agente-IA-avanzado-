@@ -151,13 +151,15 @@ def create_app(settings: Settings, llm_factory=None, report_writer_factory=None)
     questions: dict[str, dict] = {}   # id -> {event, answer, session}
 
     def make_asker(session_id: str):
-        def ask(question: str, options: list, multi: bool):
+        def ask(question: str, options: list, multi: bool, form: dict | None = None):
             qid = uuid.uuid4().hex[:10]
             evt = threading.Event()
             questions[qid] = {"event": evt, "answer": None, "session": session_id}
             agent = agents.get(session_id)
             ev = {"type": "question", "id": qid, "session": session_id, "question": question,
                   "options": options, "multi": multi}
+            if form:   # tarjeta interactiva (estructura editable o formulario de datos); la respuesta llega en JSON
+                ev["form"] = form
             if agent:
                 agent._emit(dict(ev))   # también queda en el historial de la sesión
             else:
@@ -169,6 +171,22 @@ def create_app(settings: Settings, llm_factory=None, report_writer_factory=None)
             hub.publish_threadsafe({"type": "question_resolved", "id": qid, "session": session_id})
             return ans
         return ask
+
+    def make_form_asker(session_id: str):
+        ask = make_asker(session_id)
+
+        def ask_form(question: str, form: dict):
+            ans = ask(question, [], False, form)
+            if ans is None:
+                return None
+            try:
+                val = json.loads(ans)
+                if isinstance(val, dict):
+                    return val
+            except (ValueError, TypeError):
+                pass
+            return {"accion": "texto", "texto": ans}   # escribió en el chat en vez de usar la tarjeta
+        return ask_form
 
     def make_approver(session_id: str):
         def approve(name: str, inp: dict) -> bool:
@@ -198,6 +216,7 @@ def create_app(settings: Settings, llm_factory=None, report_writer_factory=None)
             a = Agent(settings, session_id=sid or None, **kw)
         a.ctx.approve = make_approver(a.session_id)
         a.ctx.ask = make_asker(a.session_id)
+        a.ctx.ask_form = make_form_asker(a.session_id)
         agents[a.session_id] = a
         # liberar memoria de sesiones inactivas (máx. 8 en RAM)
         if len(agents) > 8:
